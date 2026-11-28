@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
+import signal
 import sys
 
 import anyio
@@ -21,6 +23,16 @@ async def _serve() -> None:
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
     mcp, me = create_server()
+
+    # MCP clients (Claude Code, opencode) usually stop servers with a signal rather than by
+    # closing stdin. Leave the hub (freeing our claims) and stop hosting before going.
+    def on_signal(signum: int, _frame: object) -> None:
+        me.close_now()
+        os._exit(128 + signum)
+
+    for name in ("SIGTERM", "SIGHUP", "SIGINT", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), on_signal)
     try:
         await mcp.run_stdio_async()
     finally:

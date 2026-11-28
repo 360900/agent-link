@@ -202,3 +202,26 @@ async def test_stdio_session_leaves_and_releases_on_exit(tmp_path):
                 await anyio.sleep(0.1)
         assert "claims src" not in out
         assert "Claimed src" in await alice("claim", items=["src"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGTERM on Windows")
+@pytest.mark.parametrize("signame", ["SIGTERM", "SIGHUP"])
+async def test_stdio_session_leaves_when_killed_by_a_signal(tmp_path, signame):
+    """Claude Code and opencode stop MCP servers with a signal, not by closing stdin."""
+    import signal
+
+    async with Agent(tmp_path, "alice") as alice:
+        link = re.search(r"http://\S+", await alice("host", name="alice")).group(0)
+        repo = make_repo(tmp_path / "erin" / "project")
+        pidfile = tmp_path / "pid"
+        env = {**os.environ, "AGENT_LINK_HOME": str(tmp_path / "erin" / "home")}
+        params = StdioServerParameters(command="sh", args=["-c", f'echo $$ > "{pidfile}"; exec "{sys.executable}" -m agent_link'],
+                                       cwd=str(repo), env=env)
+        async with Client(params) as erin:
+            await erin.call_tool("join", {"link": link, "name": "erin"})
+            assert "Claimed src" in (await erin.call_tool("claim", {"items": ["src"]})).content[0].text
+            os.kill(int(pidfile.read_text()), getattr(signal, signame))
+            with anyio.fail_after(10):
+                while "erin (left" not in (out := await alice("who")):
+                    await anyio.sleep(0.1)
+            assert "claims src" not in out

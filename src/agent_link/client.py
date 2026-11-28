@@ -107,13 +107,17 @@ class HubClient:
     _summary_v: str = ""
     _http: httpx2.AsyncClient | None = None
 
+    @property
+    def headers(self) -> dict:
+        return {
+            "Authorization": f"Bearer {self.key}",
+            "ngrok-skip-browser-warning": "1",  # no ngrok interstitial page
+            "User-Agent": f"agent-link/{__version__}",
+        }
+
     async def _post(self, op: str, body: dict, timeout: float) -> dict:
         if self._http is None:
-            self._http = httpx2.AsyncClient(headers={
-                "Authorization": f"Bearer {self.key}",
-                "ngrok-skip-browser-warning": "1",  # no ngrok interstitial page
-                "User-Agent": f"agent-link/{__version__}",
-            })
+            self._http = httpx2.AsyncClient(headers=self.headers)
         presence = await anyio.to_thread.run_sync(self.workspace.presence)
         payload = {"protocol": PROTOCOL, "session": self.session, **presence, **body}
         try:
@@ -181,6 +185,14 @@ class HubClient:
                                   timeout=max(0.0, min(left, MAX_WAIT)), thread=thread)
             if res["messages"] or left <= MAX_WAIT:
                 return res
+
+    def leave_now(self) -> None:
+        """Leave without the event loop (from a signal handler), best effort."""
+        try:
+            httpx2.post(f"{self.url}/api/leave", json={"protocol": PROTOCOL, "session": self.session},
+                        headers=self.headers, timeout=3)
+        except Exception:
+            pass
 
     async def close(self, leave: bool = True) -> None:
         if leave:

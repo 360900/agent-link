@@ -71,6 +71,15 @@ class Link:
         self.client = client
         return res
 
+    def close_now(self) -> None:
+        """What `close` does, without the event loop: for a signal handler."""
+        if self.client is not None:
+            self.client.leave_now()
+            self.client = None
+        if self.hosted is not None:
+            self.hosted.stop()
+            self.hosted = None
+
     async def close(self) -> None:
         if self.client is not None:
             await self.client.close()
