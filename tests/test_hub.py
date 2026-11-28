@@ -132,3 +132,34 @@ async def test_status_is_kept_in_the_summary_and_cleared_with_it():
     assert len(saved) == 2  # the host saved the summary after each change
     await hub.handle("status", {"session": "1", "text": ""})
     assert len(saved) == 2
+
+
+async def test_tunnel_is_opened_and_closed_outside_the_event_loop(monkeypatch, tmp_path):
+    """The ngrok SDK only schedules the work when called inside a running loop; make sure the
+    tunnel really opens and closes even when start and stop are called from async code."""
+    import asyncio
+    import sys
+    import types
+
+    calls = []
+
+    def in_loop():
+        try:
+            asyncio.get_running_loop()
+            return True
+        except RuntimeError:
+            return False
+
+    class Listener:
+        def url(self):
+            return "https://fake.ngrok-free.app"
+
+    fake = types.SimpleNamespace(
+        forward=lambda port, authtoken: calls.append(("forward", in_loop())) or Listener(),
+        disconnect=lambda url: calls.append(("disconnect", in_loop())),
+    )
+    monkeypatch.setitem(sys.modules, "ngrok", fake)
+    hosted = HostedHub("p", tunnel=True, authtoken="2" + "a" * 30, state=tmp_path)
+    assert hosted.start().startswith("https://fake.ngrok-free.app/?key=")
+    hosted.stop()
+    assert calls == [("forward", False), ("disconnect", False)]

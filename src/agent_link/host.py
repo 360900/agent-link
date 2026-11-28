@@ -96,6 +96,27 @@ def parse_link(link: str) -> tuple[str, str]:
     return f"{u.scheme}://{u.netloc}{u.path.rstrip('/')}", key
 
 
+def _outside_loop(fn, *args, **kwargs):
+    """Call an ngrok SDK function in a thread without an event loop. Inside a running loop the
+    SDK returns a task instead of doing the work, which nobody would await."""
+    out: dict = {}
+
+    def run() -> None:
+        try:
+            out["value"] = fn(*args, **kwargs)
+        except BaseException as exc:  # noqa: BLE001 (re-raised in the caller's thread)
+            out["error"] = exc
+
+    t = threading.Thread(target=run, daemon=True, name="agent-link-ngrok")
+    t.start()
+    t.join(60)
+    if "error" in out:
+        raise out["error"]
+    if t.is_alive():
+        raise RuntimeError("ngrok didn't answer within 60 s")
+    return out.get("value")
+
+
 def summary_store(project: str, state: Path | None = None) -> SummaryStore:
     return SummaryStore((state or state_dir()) / "summaries" / f"{slug(project)}.json", project)
 
@@ -120,7 +141,7 @@ class HostedHub:
         return make_link(self.public_url or self.local_url, self.hub.key)
 
     def start(self) -> str:
-        """Start serving and return the join link. Blocking; call it outside an event loop."""
+        """Start serving and return the join link. Blocking (run it in a worker thread from async code)."""
         token = None
         if self.tunnel:
             token = self.authtoken or ngrok_token()
@@ -146,7 +167,7 @@ class HostedHub:
         import ngrok
 
         try:
-            listener = ngrok.forward(port, authtoken=token)
+            listener = _outside_loop(ngrok.forward, port, authtoken=token)
         except Exception as exc:  # the SDK raises (summary, details, ERR_NGROK_code) tuples
             self.stop()
             parts = [str(a).strip() for a in exc.args] or [str(exc)]
@@ -164,7 +185,7 @@ class HostedHub:
             try:
                 import ngrok
 
-                ngrok.disconnect(self.public_url)
+                _outside_loop(ngrok.disconnect, self.public_url)
             except Exception:
                 pass
             self.public_url = None
