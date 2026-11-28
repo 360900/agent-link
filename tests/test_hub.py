@@ -61,8 +61,11 @@ async def test_reading_one_thread_leaves_the_others_unread():
 
 
 async def test_long_waits_span_several_requests(monkeypatch, tmp_path):
-    monkeypatch.setattr(hub_mod, "MAX_WAIT", 0.3)
-    monkeypatch.setattr(client_mod, "MAX_WAIT", 0.3)
+    """Each round is one streamed request kept alive with heartbeats, and messages are only
+    marked read once the client has them."""
+    monkeypatch.setattr(hub_mod, "MAX_STREAM", 0.3)
+    monkeypatch.setattr(client_mod, "MAX_STREAM", 0.3)
+    monkeypatch.setattr(hub_mod, "HEARTBEAT", 0.05)
     hosted = HostedHub("p", tunnel=False, state=tmp_path)
     url, key = parse_link(await anyio.to_thread.run_sync(hosted.start))
     a = HubClient(url, key, "sa", "a", Workspace(str(tmp_path)), state=tmp_path / "a")
@@ -186,3 +189,34 @@ async def test_stopping_doesnt_wait_out_a_long_poll(tmp_path):
         assert time.monotonic() - t < 5
         tg.cancel_scope.cancel()
     await c.close(leave=False)
+
+
+async def test_streamed_wait_sends_heartbeats_and_leaves_messages_unread(monkeypatch):
+    monkeypatch.setattr(hub_mod, "HEARTBEAT", 0.05)
+    hub = Hub("k", "p")
+    auth = {"Authorization": "Bearer k"}
+    for s in ("a", "b"):
+        await hub.handle("hello", {"session": s, "name": s})
+    async with http(hub) as h:
+        r = await h.post("/api/wait", json={"session": "zz", "stream": True}, headers=auth)
+        assert r.status_code == 409  # a stale session is told to join again before the stream starts
+
+        presence = lambda: [a["presence"] for a in hub.state()["agents"] if a["name"] == "b"]  # noqa: E731
+        monkeypatch.setattr(hub_mod, "AWAY_AFTER", 0.2)
+        await anyio.sleep(0.25)
+        assert presence() == ["away"]
+
+        async def later():
+            await anyio.sleep(0.3)
+            assert presence() == ["here"]  # waiting for messages counts as being here
+            await hub.handle("post", {"session": "a", "text": "hi"})
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(later)
+            r = await h.post("/api/wait", json={"session": "b", "stream": True, "peek": True, "timeout": 5},
+                             headers=auth)
+        assert r.status_code == 200 and r.content.startswith(b" ")  # heartbeats, then the answer
+        res = r.json()
+        assert res["peeked"] and [m["text"] for m in res["messages"]] == ["hi"]
+        assert res["_"]["unread"] == 1  # peeking doesn't mark it read
+        assert [m["text"] for m in (await hub.handle("read", {"session": "b"}))["messages"]] == ["hi"]

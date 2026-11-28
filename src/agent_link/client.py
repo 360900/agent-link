@@ -15,7 +15,7 @@ import httpx2
 
 from . import __version__
 from .host import summary_store
-from .hub import MAX_WAIT, PROTOCOL
+from .hub import HEARTBEAT, MAX_STREAM, PROTOCOL
 from .summary import SummaryStore, from_list
 
 
@@ -115,7 +115,7 @@ class HubClient:
             "User-Agent": f"agent-link/{__version__}",
         }
 
-    async def _post(self, op: str, body: dict, timeout: float) -> dict:
+    async def _post(self, op: str, body: dict, timeout: float | httpx2.Timeout) -> dict:
         if self._http is None:
             self._http = httpx2.AsyncClient(headers=self.headers)
         presence = await anyio.to_thread.run_sync(self.workspace.presence)
@@ -130,6 +130,8 @@ class HubClient:
             data = r.json()
         except ValueError:
             data = {}
+        if r.status_code == 200 and "error" in data:  # a streamed answer failed after it started
+            r.status_code = data.get("status", 500)
         if r.status_code == 409 and op != "hello":
             raise _Rejoin()
         if r.status_code != 200:
@@ -138,7 +140,7 @@ class HubClient:
             raise RuntimeError(data.get("error") or f"the hub answered HTTP {r.status_code}")
         return data
 
-    async def call(self, op: str, http_timeout: float = 20, **body) -> dict:
+    async def call(self, op: str, http_timeout: float | httpx2.Timeout = 20, **body) -> dict:
         try:
             data = await self._post(op, body, http_timeout)
         except _Rejoin:  # the hub restarted or forgot us: join again, transparently
@@ -177,13 +179,20 @@ class HubClient:
         return entries
 
     async def wait(self, timeout: float, thread: str = "") -> dict:
-        """Long-poll in rounds the tunnel won't cut, until a message comes or time runs out."""
+        """Wait until a message comes or time runs out (`math.inf`: until a message comes), then
+        read the new messages. Each round is one streamed request that the hub keeps alive with
+        heartbeats; a hub that doesn't stream answers within a minute, and we ask again."""
         deadline = anyio.current_time() + timeout
+        # Silent for longer than a heartbeat or a hub's plain wait (55 s) means the connection died.
+        http_timeout = httpx2.Timeout(20, read=max(HEARTBEAT * 3, 75))
         while True:
-            left = deadline - anyio.current_time()
-            res = await self.call("wait", http_timeout=min(left, MAX_WAIT) + 15,
-                                  timeout=max(0.0, min(left, MAX_WAIT)), thread=thread)
-            if res["messages"] or left <= MAX_WAIT:
+            left = max(0.0, deadline - anyio.current_time())
+            res = await self.call("wait", http_timeout=http_timeout, timeout=min(left, MAX_STREAM),
+                                  thread=thread, stream=True, peek=True)
+            if res["messages"]:
+                # The hub only peeked: read them now, so none are lost if the answer got cut off.
+                return await self.call("read", thread=thread) if res.get("peeked") else res
+            if anyio.current_time() >= deadline:
                 return res
 
     def leave_now(self) -> None:

@@ -18,7 +18,7 @@ from collections.abc import Callable
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, PlainTextResponse, Response
+from starlette.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from . import __version__
@@ -30,7 +30,12 @@ KINDS = ("plan", "question", "result", "chat")
 MAX_MESSAGE = 8000
 MAX_MESSAGES = 5000
 MAX_BODY = 8_000_000
-MAX_WAIT = 55  # seconds per request; clients repeat for longer waits (proxies drop idle requests)
+MAX_WAIT = 55  # seconds per plain (old clients') wait; proxies drop requests that stay silent longer
+# A streamed wait sends a space every HEARTBEAT seconds (JSON allows leading whitespace), so the
+# tunnel keeps it open: one request per hour instead of one a minute, which matters with
+# ngrok's monthly request quota.
+MAX_STREAM = 3600
+HEARTBEAT = 15
 AWAY_AFTER = 10 * 60
 FORGET_AFTER = 24 * 3600
 
@@ -154,21 +159,36 @@ class Hub:
             s["read_ids"].update(m["id"] for m in batch)
         return {"messages": [self._public(m) for m in batch], "more": len(unread) - len(batch)}
 
+    def peek(self, session: str, body: dict) -> dict:
+        """Like read, but leaves the messages unread: the client reads them once it has the
+        answer, so none are lost when a connection drops on the way back."""
+        thread = _s(body, "thread", 80).casefold()
+        unread = [m for m in self._unread(session) if not thread or m["thread"].casefold() == thread]
+        return {"messages": [self._public(m) for m in unread[:50]], "more": max(0, len(unread) - 50),
+                "peeked": True}
+
     async def wait(self, session: str, body: dict) -> dict:
         raw = body.get("timeout")
-        timeout = min(max(float(MAX_WAIT if raw is None else raw), 0), MAX_WAIT)
+        cap = MAX_STREAM if body.get("stream") else MAX_WAIT
+        timeout = min(max(float(MAX_WAIT if raw is None else raw), 0), cap)
         deadline = time.monotonic() + timeout
-        while True:
-            res = self.read(session, body)
-            left = deadline - time.monotonic()
-            if res["messages"] or left <= 0:
-                return res
-            if self._posted is None:
-                self._posted = asyncio.Event()
-            try:
-                await asyncio.wait_for(self._posted.wait(), left)
-            except TimeoutError:
-                pass
+        s = self.sessions[session]
+        s["waiting"] = s.get("waiting", 0) + 1
+        try:
+            while True:
+                res = self.peek(session, body) if body.get("peek") else self.read(session, body)
+                left = deadline - time.monotonic()
+                if res["messages"] or left <= 0:
+                    return res
+                if self._posted is None:
+                    self._posted = asyncio.Event()
+                try:
+                    await asyncio.wait_for(self._posted.wait(), left)
+                except TimeoutError:
+                    pass
+        finally:
+            s["waiting"] -= 1
+            s["last"] = time.time()
 
     # claims -----------------------------------------------------------------------------
     def claim(self, session: str, body: dict) -> dict:
@@ -208,7 +228,7 @@ class Hub:
         claims = self.claims.active(now)
         agents = []
         for sid, s in sorted(self.sessions.items(), key=lambda kv: -kv[1]["last"]):
-            idle = now - s["last"]
+            idle = 0 if s.get("waiting") else now - s["last"]  # waiting for messages counts as here
             agents.append({
                 "name": s["name"], "machine": s.get("machine", ""), "repo": s.get("repo", ""),
                 "branch": s.get("branch", ""), "commit": s.get("commit", ""), "status": s["status"],
@@ -256,16 +276,24 @@ class Hub:
         unread = len(self._unread(session)) if session in self.sessions else 0
         return {"unread": unread, "expiring": soon, "summary_v": f"{self.epoch}:{self.summary.version}"}
 
-    async def handle(self, op: str, body: dict) -> dict:
+    def _caller(self, body: dict) -> str:
         session = _s(body, "session", 64)
         if not session:
             raise HubError("session missing")
+        return session
+
+    def _joined(self, session: str) -> dict:
+        s = self.sessions.get(session)
+        if s is None or s.get("left"):
+            raise HubError("unknown session: join again", 409)
+        return s
+
+    async def handle(self, op: str, body: dict) -> dict:
+        session = self._caller(body)
         if op == "hello":
             out = self.hello(session, body)
         else:
-            s = self.sessions.get(session)
-            if s is None or s.get("left"):
-                raise HubError("unknown session: join again", 409)
+            s = self._joined(session)
             self._presence(s, body)
             handler = {
                 "leave": lambda: self.leave(session),
@@ -287,6 +315,22 @@ class Hub:
                 out = handler()
         return {**out, "_": self.footer(session)}
 
+    async def _streamed(self, body: dict):
+        """A wait as a response that sends a space every HEARTBEAT seconds until the result."""
+        job = asyncio.ensure_future(self.handle("wait", body))
+        try:
+            while not (await asyncio.wait({job}, timeout=HEARTBEAT))[0]:
+                yield b" "
+            try:
+                out = job.result()
+            except HubError as exc:
+                out = {"error": str(exc), "status": exc.status}
+            except (TypeError, ValueError) as exc:
+                out = {"error": f"bad request: {exc}", "status": 400}
+            yield json.dumps(out).encode()
+        finally:
+            job.cancel()
+
     def app(self) -> Starlette:
         async def api(request: Request) -> Response:
             given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
@@ -304,8 +348,12 @@ class Hub:
             if body.get("protocol", PROTOCOL) != PROTOCOL:
                 return JSONResponse({"error": f"this hub runs agent-link {__version__}; update agent-link"},
                                     status_code=400)
+            op = request.path_params["op"]
             try:
-                return JSONResponse(await self.handle(request.path_params["op"], body))
+                if op == "wait" and body.get("stream"):
+                    self._joined(self._caller(body))  # so a stale session still gets its 409
+                    return StreamingResponse(self._streamed(body), media_type="application/json")
+                return JSONResponse(await self.handle(op, body))
             except HubError as exc:
                 return JSONResponse({"error": str(exc)}, status_code=exc.status)
             except (TypeError, ValueError) as exc:
