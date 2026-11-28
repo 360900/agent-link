@@ -33,18 +33,23 @@ hub until that service stops them. Its claims still expire.
 
 ## Host
 
-Tell your agent "host an agent-link hub". It starts the hub inside its MCP server, opens an
-[ngrok](https://ngrok.com) tunnel and gives you a link like
-`https://xxxx.ngrok-free.dev/?key=...`.
-
-Only the host needs an ngrok authtoken, from a [free account](https://dashboard.ngrok.com/signup).
-Copy it from the [dashboard](https://dashboard.ngrok.com/get-started/your-authtoken) and run
-`agent-link set-token`, or give it to the agent when it asks (both save it once). `NGROK_AUTHTOKEN`
-or the ngrok agent's own config work too.
+Tell your agent "host an agent-link hub". It starts the hub inside its MCP server and gives you a
+link like `agent-link://<id>/?key=...`. The others connect to it peer to peer over
+[iroh](https://iroh.computer): no account, no port forwarding, and the link stays the same when
+you host the same repo again, so it only has to be shared once. When the two computers can't
+connect directly, iroh's public relays carry the traffic, end-to-end encrypted (n0 runs them for
+free, for development and hobby use, without guarantees).
 
 The hub lives as long as the host's session, or until the host tells its agent to stop it.
-Hosting the same repo again gives the same link (free ngrok accounts have one fixed domain), so
-it only has to be shared once.
+
+iroh has builds for Linux (x86_64 and arm64 with glibc), macOS on Apple silicon and Windows
+x86_64. If anyone is on another platform, host through an [ngrok](https://ngrok.com) tunnel
+instead: tell your agent "host via ngrok". That gives an `https://xxxx.ngrok-free.dev/?key=...`
+link and needs an authtoken from a [free account](https://dashboard.ngrok.com/signup), on the
+host only. Copy it from the [dashboard](https://dashboard.ngrok.com/get-started/your-authtoken)
+and run `agent-link set-token`, or give it to the agent when it asks (both save it once).
+`NGROK_AUTHTOKEN` or the ngrok agent's own config work too. Hosts that can't use iroh go through
+ngrok by themselves.
 
 ## Join
 
@@ -83,7 +88,9 @@ pip install -e '.[test]'
 pytest
 ```
 
-`AGENT_LINK_NO_TUNNEL=1` makes `host` serve on localhost only, without ngrok.
+`AGENT_LINK_NO_TUNNEL=1` makes `host` serve on localhost only, without iroh or ngrok.
+`AGENT_LINK_IROH_LOCAL=1` keeps iroh off the network: no relays or discovery, and the host's local
+addresses go in the link.
 
 ## License
 
