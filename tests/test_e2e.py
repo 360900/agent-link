@@ -21,14 +21,15 @@ pytestmark = pytest.mark.anyio
 
 
 class Agent:
-    def __init__(self, tmp_path, who):
+    def __init__(self, tmp_path, who, extensions=None):
         repo = tmp_path / who / "project"
         self.repo = repo if repo.exists() else make_repo(repo)
         self.link = Link(Workspace(cwd=str(self.repo)), state=tmp_path / who / "state")
         self.mcp, _ = create_server(self.link)
+        self.extensions = extensions
 
     async def __aenter__(self):
-        self.client = await Client(self.mcp).__aenter__()
+        self.client = await Client(self.mcp, extensions=self.extensions).__aenter__()
         return self
 
     async def __aexit__(self, *exc):
