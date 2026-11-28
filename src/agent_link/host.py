@@ -82,6 +82,22 @@ def link_key(project: str, rotate: bool = False, state: Path | None = None) -> s
     return key
 
 
+def _joined_file(repo: str, state: Path | None) -> Path:
+    return (state or state_dir()) / "joined" / f"{slug(repo)}.link"
+
+
+def remember_link(repo: str, link: str, state: Path | None = None) -> None:
+    """Keep the last link joined from this repo, so the next session can join without asking."""
+    write_private(_joined_file(repo, state), link.strip() + "\n")
+
+
+def remembered_link(repo: str, state: Path | None = None) -> str | None:
+    try:
+        return _joined_file(repo, state).read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
 def make_link(url: str, key: str) -> str:
     return f"{url.rstrip('/')}/?key={key}"
 
@@ -92,7 +108,7 @@ def parse_link(link: str) -> tuple[str, str]:
     u = urlparse(link)
     key = (parse_qs(u.query).get("key") or [""])[0]
     if u.scheme not in ("http", "https") or not u.netloc or not key:
-        raise ValueError("that isn't an agent-link join link (it looks like https://....ngrok-free.app/?key=...)")
+        raise ValueError("that isn't an agent-link join link (it looks like https://....ngrok-free.dev/?key=...)")
     return f"{u.scheme}://{u.netloc}{u.path.rstrip('/')}", key
 
 
@@ -135,6 +151,7 @@ class HostedHub:
         self.local_url = ""
         self.public_url: str | None = None
         self._server = None
+        self._thread: threading.Thread | None = None
 
     @property
     def link(self) -> str:
@@ -151,9 +168,11 @@ class HostedHub:
         import uvicorn
 
         config = uvicorn.Config(self.hub.app(), host="127.0.0.1", port=0, log_level="warning",
-                                access_log=False, lifespan="off")
+                                access_log=False, lifespan="off",
+                                timeout_graceful_shutdown=2)  # don't wait out long-polls
         self._server = uvicorn.Server(config)
-        threading.Thread(target=self._server.run, daemon=True, name="agent-link-hub").start()
+        self._thread = threading.Thread(target=self._server.run, daemon=True, name="agent-link-hub")
+        self._thread.start()
         deadline = time.monotonic() + 15
         while not self._server.started:
             if time.monotonic() > deadline or not threading.main_thread().is_alive():
@@ -191,3 +210,5 @@ class HostedHub:
             self.public_url = None
         if self._server is not None:
             self._server.should_exit = True
+            if self._thread is not None and self._thread is not threading.current_thread():
+                self._thread.join(10)  # gone for good before we return

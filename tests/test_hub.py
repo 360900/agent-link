@@ -163,3 +163,26 @@ async def test_tunnel_is_opened_and_closed_outside_the_event_loop(monkeypatch, t
     assert hosted.start().startswith("https://fake.ngrok-free.app/?key=")
     hosted.stop()
     assert calls == [("forward", False), ("disconnect", False)]
+
+
+async def test_stopping_doesnt_wait_out_a_long_poll(tmp_path):
+    import time
+
+    hosted = HostedHub("p", tunnel=False, state=tmp_path)
+    url, key = parse_link(await anyio.to_thread.run_sync(hosted.start))
+    c = HubClient(url, key, "s", "c", Workspace(str(tmp_path)), state=tmp_path / "c")
+    await c.hello()
+    async with anyio.create_task_group() as tg:
+        async def waiting():
+            try:
+                await c.wait(50)
+            except Exception:
+                pass
+
+        tg.start_soon(waiting)
+        await anyio.sleep(0.3)
+        t = time.monotonic()
+        await anyio.to_thread.run_sync(hosted.stop)
+        assert time.monotonic() - t < 5
+        tg.cancel_scope.cancel()
+    await c.close(leave=False)
