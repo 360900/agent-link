@@ -44,7 +44,7 @@ def opencode(tmp_path, monkeypatch):
     while not server.started:
         time.sleep(0.01)
     port = server.servers[0].sockets[0].getsockname()[1]
-    state = tmp_path / "xdg-state"
+    state = tmp_path / "xdg_state_home"
     (state / "opencode").mkdir(parents=True)
     (state / "opencode" / "service.json").write_text(
         json.dumps({"id": "x", "version": "2.4.2", "url": f"http://127.0.0.1:{port}", "pid": 1, "password": "pw"}))
@@ -96,3 +96,76 @@ async def test_messages_are_posted_into_the_opencode_session(tmp_path, opencode)
 
         await alice("stop")
         assert not alice.link.push.active
+
+
+async def test_plugin_is_installed_and_closing_the_session_leaves_the_hub(tmp_path, opencode, monkeypatch):
+    from agent_link import opencode as oc
+
+    monkeypatch.setattr(oc, "WATCH_EVERY", 0.05)
+    monkeypatch.setattr(oc, "CLOSED_AFTER", 0.3)
+    monkeypatch.setattr(oc, "AWAY_AFTER", 0.6)
+    meta = {"ai.opencode/sessionID": SESSION}
+    async with Agent(tmp_path, "alice", meta=meta) as alice, Agent(tmp_path, "bob") as bob:
+        out = await alice("host", name="alice")
+        link = re.search(r"http://127\.0\.0\.1:\d+/\?key=\S+", out).group(0)
+        assert "Installed agent-link's opencode plugin" in out
+        tui = (oc.plugin_dir() / "tui.js").read_text()
+        assert json.dumps(str(oc.viewers_dir())) in tui and "__AGENT_LINK_VIEWERS__" not in tui
+        assert (oc.plugin_dir() / "server.js").exists()
+        assert "Installed" not in await alice("who")  # said once
+        await bob("join", link=link, name="bob")
+
+        def report(*sessions, pid=1):
+            oc.viewers_dir().mkdir(parents=True, exist_ok=True)
+            (oc.viewers_dir() / f"tui-{pid}.json").write_text(
+                json.dumps({"t": time.time() * 1000, "sessions": list(sessions)}))
+
+        async def gone(timeout):
+            with anyio.fail_after(timeout):
+                while alice.link.client is not None:
+                    await anyio.sleep(0.05)
+
+        # Open in a terminal, then another session is shown: it stays a while, then leaves.
+        report(SESSION)
+        await anyio.sleep(0.3)
+        report("ses_other")
+        await anyio.sleep(0.4)
+        assert alice.link.client is not None  # only switched away so far
+        # A terminal that only switched away keeps the session for AWAY_AFTER; then it's gone.
+        await gone(3)
+        assert "Not connected" in await alice("who")
+
+
+async def test_closing_the_last_terminal_leaves_the_hub_soon(tmp_path, opencode, monkeypatch):
+    from agent_link import opencode as oc
+
+    monkeypatch.setattr(oc, "WATCH_EVERY", 0.05)
+    monkeypatch.setattr(oc, "CLOSED_AFTER", 0.3)
+    monkeypatch.setattr(oc, "AWAY_AFTER", 60)
+    async with Agent(tmp_path, "alice") as alice, \
+            Agent(tmp_path, "bob", meta={"ai.opencode/sessionID": SESSION}) as bob:
+        out = await alice("host", name="alice")
+        await bob("join", link=re.search(r"http://127\.0\.0\.1:\d+/\?key=\S+", out).group(0), name="bob")
+        await bob("claim", items=["README.md"])
+        oc.viewers_dir().mkdir(parents=True, exist_ok=True)
+        file = oc.viewers_dir() / "tui-7.json"
+        file.write_text(json.dumps({"t": time.time() * 1000, "sessions": [SESSION]}))
+        await anyio.sleep(0.3)
+        file.unlink()  # the terminal exits
+        with anyio.fail_after(3):
+            while bob.link.client is not None:
+                await anyio.sleep(0.05)
+        out = await alice("who")
+        assert "bob (left" in out and "README.md" not in out  # gone, and its claims released
+
+
+async def test_sessions_no_terminal_reports_on_stay(tmp_path, opencode, monkeypatch):
+    """The desktop app or a terminal on another computer has no plugin: never seen, never left."""
+    from agent_link import opencode as oc
+
+    monkeypatch.setattr(oc, "WATCH_EVERY", 0.05)
+    monkeypatch.setattr(oc, "CLOSED_AFTER", 0.1)
+    async with Agent(tmp_path, "alice", meta={"ai.opencode/sessionID": SESSION}) as alice:
+        await alice("host", name="alice")
+        await anyio.sleep(0.5)
+        assert alice.link.client is not None

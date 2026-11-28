@@ -12,6 +12,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.delenv("NGROK_AUTHTOKEN", raising=False)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for xdg in ("XDG_CONFIG_HOME", "XDG_STATE_HOME"):  # e.g. opencode's config and service file
+        monkeypatch.setenv(xdg, str(tmp_path / xdg.lower()))
 
 
 @pytest.fixture
