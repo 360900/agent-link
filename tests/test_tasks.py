@@ -84,6 +84,9 @@ async def test_wait_runs_as_a_task_and_finishes_when_someone_posts(tmp_path):
 
         handle = await start_wait(alice)
         assert "Not listening" not in await alice("who")
+        out = await alice("say", text="which tokenizer?", kind="question")
+        assert "Call wait" not in out  # the answer will wake us anyway
+        await bob("read")
         assert (await state(alice, handle)).status == "working"
         await anyio.sleep(0.3)
         assert (await state(alice, handle)).status == "working"  # nothing posted yet
