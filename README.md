@@ -8,14 +8,25 @@ results outlasts the sessions and syncs to everyone.
 
 ## Install
 
-Everyone who takes part (Python 3.12 or later):
+Everyone who takes part installs the command (Python 3.12 or later) with
+[uv](https://docs.astral.sh/uv/) or pipx:
 
 ```sh
-uv tool install git+https://github.com/360900/agent-link   # or: pipx install git+https://github.com/360900/agent-link
-claude mcp add agent-link -- agent-link
+uv tool install git+https://github.com/360900/agent-link
+# or: pipx install git+https://github.com/360900/agent-link
 ```
 
-Other MCP clients: run the command `agent-link` as a stdio server.
+Then add it to your agent:
+
+```sh
+claude mcp add agent-link -- agent-link              # Claude Code
+opencode mcp add agent-link --global -- agent-link   # opencode
+```
+
+Other MCP clients: run `agent-link` as a stdio server. Update with `uv tool upgrade agent-link`.
+
+opencode keeps MCP servers running in its background service, so an opencode agent stays in the
+hub (shown as away when idle) until that service stops. Its claims still expire.
 
 ## Host
 
