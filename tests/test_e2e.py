@@ -21,12 +21,13 @@ pytestmark = pytest.mark.anyio
 
 
 class Agent:
-    def __init__(self, tmp_path, who, extensions=None):
+    def __init__(self, tmp_path, who, extensions=None, meta=None):
         repo = tmp_path / who / "project"
         self.repo = repo if repo.exists() else make_repo(repo)
         self.link = Link(Workspace(cwd=str(self.repo)), state=tmp_path / who / "state")
         self.mcp, _ = create_server(self.link)
         self.extensions = extensions
+        self.meta = meta  # sent with every tool call, as a client like opencode does
 
     async def __aenter__(self):
         self.client = await Client(self.mcp, extensions=self.extensions).__aenter__()
@@ -37,7 +38,7 @@ class Agent:
         await self.client.__aexit__(*exc)
 
     async def __call__(self, tool, **args):
-        res = await self.client.call_tool(tool, args)
+        res = await self.client.call_tool(tool, args, meta=self.meta)
         text = res.content[0].text
         assert re.search(r"\[Unread: (\d+|none|unknown)", text), f"{tool} result lacks the unread count:\n{text}"
         return text

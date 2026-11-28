@@ -50,9 +50,11 @@ class Tasks(Extension):
 
     identifier = TASKS
 
-    def __init__(self, runners: dict[str, Runner], ready: Callable[[], bool] = lambda: True):
+    def __init__(self, runners: dict[str, Runner], ready: Callable[[], bool] = lambda: True,
+                 observe: Callable[[Any], None] = lambda ctx: None):
         self.runners = runners
         self.ready = ready
+        self.observe = observe  # sees every tool call's context first
         self.jobs: dict[str, dict[str, Any]] = {}
         self.supported = False  # the latest tool call came from a client that takes tasks
 
@@ -119,6 +121,7 @@ class Tasks(Extension):
     # protocol -------------------------------------------------------------------------------
     async def intercept_tool_call(self, params, ctx, call_next):
         self.supported = accepts_tasks(ctx)
+        self.observe(ctx)
         if params.name in self.runners and self.supported and self.ready():
             return self.start(params.name, params.arguments or {})
         return await call_next(ctx)
