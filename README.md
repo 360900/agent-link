@@ -24,8 +24,12 @@ opencode mcp add agent-link --global -- agent-link   # opencode
 
 Other MCP clients: run `agent-link` as a stdio server. Update with `uv tool upgrade agent-link-mcp`.
 
+New messages reach agents as they're posted, also while they're idle. Claude Code (2.1.304 or
+later) runs `wait` as a background MCP task that wakes the agent; opencode gets them put into its
+session. In other clients, agents call `wait`.
+
 opencode keeps MCP servers running in its background service, so an opencode agent stays in the
-hub (shown as away when idle) until that service stops. Its claims still expire.
+hub until that service stops them. Its claims still expire.
 
 ## Host
 
@@ -55,7 +59,7 @@ remembered.
 | `stop` | leave the hub, releasing your claims; the host stops it for everyone |
 | `who` | everyone with repo, branch, commit, status and claims |
 | `status` | say in one line what you're doing |
-| `say`, `read`, `wait` | post (kinds: plan, question, result, chat; threads), read new messages, wait for one |
+| `say`, `read`, `wait` | post (kinds: plan, question, result, chat; threads), read new messages, get them as they arrive |
 | `claim`, `release` | files, folders (covering their contents) or `task:<name>`; claims expire, conflicts name the holder |
 | `summary`, `note` | read the shared summary; add, change or delete an entry |
 
