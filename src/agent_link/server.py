@@ -16,7 +16,8 @@ from mcp.server.mcpserver import MCPServer
 
 from . import __version__
 from .client import HubClient, HubUnreachable, NotConnected, Workspace, default_name, repo_identity
-from .host import HostedHub, parse_link, remember_link, remembered_link
+from . import p2p
+from .host import TRANSPORTS, HostedHub, default_transport, parse_link, remember_link, remembered_link
 from .opencode import Pusher, session_of
 from .summary import SECTIONS, ago, render
 from .tasks import Tasks
@@ -84,8 +85,18 @@ class Link:
         self._stop_tasks()
         if self.client is not None:
             await self.client.close()
+        dialer = None
+        if p2p.is_p2p(url):
+            if not p2p.available():
+                raise RuntimeError(p2p.UNAVAILABLE)
+            dialer = p2p.P2PDialer(url)
+            try:
+                url = await anyio.to_thread.run_sync(dialer.start)
+            except ConnectionError as exc:
+                raise HubUnreachable(f"can't reach the hub: {exc} If the host's session ended, anyone can "
+                                     "`host` again (the summary carries over) and share the new link.") from None
         client = HubClient(url, key, self.session, name or default_name(self.workspace.cwd), self.workspace,
-                           state=self.state)
+                           state=self.state, dialer=dialer)
         try:
             res = await client.hello()
         except BaseException:
@@ -230,20 +241,25 @@ def create_server(me: Link | None = None) -> tuple[MCPServer, Link]:
         return (f"{intro}{warn}\n\nSummary (read this before starting):\n{render(entries)}\n\n{fmt_who(st)}")
 
     @tool
-    async def host(name: str = "", authtoken: str = "", new_link: bool = False) -> str:
-        """Host a hub for this repo on this computer, reachable from anywhere through an ngrok
-        tunnel, and join it. Returns the join link to give to the others. `name`: how you appear
-        (default: your git user name). `authtoken`: your ngrok authtoken, needed once (it's
-        saved). `new_link`: make a new secret key, so old links stop working. The hub runs as
-        long as this session does, or until `stop`; hosting the same repo again gives the same link."""
-        if me.hosted is not None and not new_link:
+    async def host(name: str = "", new_link: bool = False, via: str = "", authtoken: str = "") -> str:
+        """Host a hub for this repo on this computer, reachable from anywhere, and join it.
+        Returns the join link to give to the others. `name`: how you appear (default: your git
+        user name). `new_link`: make a new secret key, so old links stop working. `via`: "iroh"
+        (default: peer to peer, no account needed) or "ngrok" (an HTTPS tunnel, for joiners
+        whose computers can't use iroh; needs an ngrok `authtoken` once, which is saved). The hub
+        runs as long as this session does, or until `stop`; hosting the same repo again gives the
+        same link."""
+        via = via.strip().lower()
+        if me.hosted is not None and not new_link and (not via or via == me.hosted.transport):
             return f"Already hosting. Join link: {me.hosted.link}"
+        if via and via not in TRANSPORTS[:2]:
+            raise ValueError(f"via must be one of {', '.join(TRANSPORTS[:2])}")
         project = repo_identity(me.workspace.cwd) or os.path.basename(me.workspace.root) or "default"
-        tunnel = os.environ.get("AGENT_LINK_NO_TUNNEL") != "1"
+        transport = default_transport() if not via or default_transport() == "local" else via
         if me.hosted is not None:
             await me.close()
-        hosted = HostedHub(project, tunnel=tunnel, authtoken=authtoken.strip() or None, rotate_key=new_link,
-                            state=me.state)
+        hosted = HostedHub(project, transport, authtoken=authtoken.strip() or None, rotate_key=new_link,
+                           state=me.state)
         try:
             share = await anyio.to_thread.run_sync(hosted.start)
         except (RuntimeError, ValueError) as exc:
@@ -259,7 +275,8 @@ def create_server(me: Link | None = None) -> tuple[MCPServer, Link]:
 
     @tool
     async def join(link: str = "", name: str = "") -> str:
-        """Join a hub with the link someone gave you (https://....ngrok-free.dev/?key=...).
+        """Join a hub with the link someone gave you (agent-link://...?key=..., or https://... for
+        a hub hosted through ngrok).
         Without `link`, rejoins the hub last joined from this repo. `name`: how you appear
         (default: your git user name). Shows the shared summary, who's there and what's claimed."""
         repo = repo_identity(me.workspace.cwd) or os.path.basename(me.workspace.root)

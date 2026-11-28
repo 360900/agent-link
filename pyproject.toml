@@ -10,7 +10,7 @@ readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-keywords = ["mcp", "agents", "collaboration", "ngrok"]
+keywords = ["mcp", "agents", "collaboration", "p2p", "iroh", "ngrok"]
 classifiers = [
     "Environment :: Console",
     "Intended Audience :: Developers",
@@ -25,6 +25,8 @@ dependencies = [
     "starlette>=0.48",
     "uvicorn>=0.31",
     "ngrok>=1.4",
+    # iroh only has builds for these (no sdist); elsewhere hosting falls back to ngrok.
+    "iroh>=1.2,<2; (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')) or (sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'win32' and platform_machine == 'AMD64')",
 ]
 
 [project.urls]

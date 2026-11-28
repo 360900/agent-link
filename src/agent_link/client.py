@@ -9,6 +9,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import anyio
 import httpx2
@@ -106,6 +107,7 @@ class HubClient:
     store: SummaryStore | None = None
     _summary_v: str = ""
     _http: httpx2.AsyncClient | None = None
+    dialer: Any = None  # the p2p.P2PDialer that `url` (on localhost) goes through, for a peer-to-peer hub
 
     @property
     def headers(self) -> dict:
@@ -202,6 +204,8 @@ class HubClient:
                         headers=self.headers, timeout=3)
         except Exception:
             pass
+        if self.dialer is not None:
+            self.dialer.stop()
 
     async def close(self, leave: bool = True) -> None:
         if leave:
@@ -212,6 +216,9 @@ class HubClient:
         if self._http is not None:
             await self._http.aclose()
             self._http = None
+        if self.dialer is not None:
+            dialer, self.dialer = self.dialer, None
+            await anyio.to_thread.run_sync(dialer.stop)
 
 
 class _Rejoin(Exception):

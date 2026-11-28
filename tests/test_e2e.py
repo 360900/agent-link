@@ -143,9 +143,14 @@ async def test_wrong_key_is_refused(tmp_path):
 async def test_hosting_without_an_ngrok_token_explains_how_to_get_one(tmp_path, monkeypatch):
     monkeypatch.delenv("AGENT_LINK_NO_TUNNEL")
     async with Agent(tmp_path, "dave") as dave:
-        out = await dave("host")
+        out = await dave("host", via="ngrok")
         assert "dashboard.ngrok.com/signup" in out and "agent-link set-token" in out
         assert "Not connected" in await dave("who")
+        # Where iroh can't be used, hosting goes through ngrok by itself.
+        from agent_link import p2p
+
+        monkeypatch.setattr(p2p, "available", lambda: False)
+        assert "dashboard.ngrok.com/signup" in await dave("host")
 
 
 def key_of(text):

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Hosting: running a hub on this machine and publishing it through an ngrok tunnel."""
+"""Hosting: running a hub on this machine and making it reachable: peer to peer over iroh, or
+through an ngrok tunnel."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import p2p
 from .hub import Hub
 from .paths import config_dir, slug, state_dir, write_private
 from .summary import SummaryStore
@@ -99,16 +101,23 @@ def remembered_link(repo: str, state: Path | None = None) -> str | None:
 
 
 def make_link(url: str, key: str) -> str:
+    if p2p.is_p2p(url):  # agent-link://<id>[?addr=...]
+        base, _, query = url.partition("?")
+        return f"{base}/?key={key}" + (f"&{query}" if query else "")
     return f"{url.rstrip('/')}/?key={key}"
 
 
 def parse_link(link: str) -> tuple[str, str]:
-    """A join link -> (hub URL, key)."""
+    """A join link -> (hub URL, key). The URL is http(s) or, for a peer-to-peer hub,
+    agent-link://<endpoint id> (with ?addr=... in tests)."""
     link = link.strip().strip("<>\"'")
     u = urlparse(link)
-    key = (parse_qs(u.query).get("key") or [""])[0]
+    query = parse_qs(u.query)
+    key = (query.get("key") or [""])[0]
+    if u.scheme == p2p.SCHEME and u.netloc and key:
+        return p2p.make_url(u.netloc, [a for a in (query.get("addr") or [""])[0].split(",") if a]), key
     if u.scheme not in ("http", "https") or not u.netloc or not key:
-        raise ValueError("that isn't an agent-link join link (it looks like https://....ngrok-free.dev/?key=...)")
+        raise ValueError("that isn't an agent-link join link (it looks like agent-link://...?key=...)")
     return f"{u.scheme}://{u.netloc}{u.path.rstrip('/')}", key
 
 
@@ -137,21 +146,36 @@ def summary_store(project: str, state: Path | None = None) -> SummaryStore:
     return SummaryStore((state or state_dir()) / "summaries" / f"{slug(project)}.json", project)
 
 
-class HostedHub:
-    """A hub served on 127.0.0.1 in a background thread and, with tunnel=True, published
-    through ngrok."""
+TRANSPORTS = ("iroh", "ngrok", "local")
 
-    def __init__(self, project: str, tunnel: bool = True, authtoken: str | None = None, rotate_key: bool = False,
-                 state: Path | None = None):
+
+def default_transport() -> str:
+    if os.environ.get("AGENT_LINK_NO_TUNNEL") == "1":
+        return "local"
+    return "iroh" if p2p.available() else "ngrok"
+
+
+class HostedHub:
+    """A hub served on 127.0.0.1 in a background thread and made reachable by `transport`:
+    "iroh" (peer to peer), "ngrok" (a public HTTPS tunnel) or "local" (this machine only)."""
+
+    def __init__(self, project: str, transport: str = "iroh", authtoken: str | None = None,
+                 rotate_key: bool = False, state: Path | None = None):
+        if transport not in TRANSPORTS:
+            raise ValueError(f"via must be one of {', '.join(TRANSPORTS[:2])}")
+        if transport == "iroh" and not p2p.available():
+            raise RuntimeError("iroh isn't available on this computer; host with via=\"ngrok\" instead.")
         self.project = project
-        self.tunnel = tunnel
+        self.transport = transport
         self.authtoken = authtoken
+        self.state = state
         self.store = summary_store(project, state)
         self.hub = Hub(link_key(project, rotate_key, state), project, self.store.load(), on_summary=self.store.save)
         self.local_url = ""
         self.public_url: str | None = None
         self._server = None
         self._thread: threading.Thread | None = None
+        self._p2p: p2p.P2PHost | None = None
 
     @property
     def link(self) -> str:
@@ -160,7 +184,7 @@ class HostedHub:
     def start(self) -> str:
         """Start serving and return the join link. Blocking (run it in a worker thread from async code)."""
         token = None
-        if self.tunnel:
+        if self.transport == "ngrok":
             token = self.authtoken or ngrok_token()
             if not token:
                 raise RuntimeError(NO_TOKEN)
@@ -180,7 +204,16 @@ class HostedHub:
             time.sleep(0.02)
         port = self._server.servers[0].sockets[0].getsockname()[1]
         self.local_url = f"http://127.0.0.1:{port}"
-        if not self.tunnel:
+        if self.transport == "local":
+            return self.link
+        if self.transport == "iroh":
+            self._p2p = p2p.P2PHost(port, p2p.host_secret(self.project, self.state))
+            try:
+                self.public_url = self._p2p.start()
+            except Exception as exc:
+                self.stop()
+                raise RuntimeError(f"couldn't go online over iroh ({exc or exc.__class__.__name__}); check the "
+                                   "internet connection, or host with via=\"ngrok\".") from None
             return self.link
 
         import ngrok
@@ -200,6 +233,10 @@ class HostedHub:
         return self.link
 
     def stop(self) -> None:
+        if self._p2p is not None:
+            self._p2p.stop()
+            self._p2p = None
+            self.public_url = None
         if self.public_url:
             try:
                 import ngrok

@@ -66,7 +66,7 @@ async def test_long_waits_span_several_requests(monkeypatch, tmp_path):
     monkeypatch.setattr(hub_mod, "MAX_STREAM", 0.3)
     monkeypatch.setattr(client_mod, "MAX_STREAM", 0.3)
     monkeypatch.setattr(hub_mod, "HEARTBEAT", 0.05)
-    hosted = HostedHub("p", tunnel=False, state=tmp_path)
+    hosted = HostedHub("p", "local", state=tmp_path)
     url, key = parse_link(await anyio.to_thread.run_sync(hosted.start))
     a = HubClient(url, key, "sa", "a", Workspace(str(tmp_path)), state=tmp_path / "a")
     b = HubClient(url, key, "sb", "b", Workspace(str(tmp_path)), state=tmp_path / "b")
@@ -162,7 +162,7 @@ async def test_tunnel_is_opened_and_closed_outside_the_event_loop(monkeypatch, t
         disconnect=lambda url: calls.append(("disconnect", in_loop())),
     )
     monkeypatch.setitem(sys.modules, "ngrok", fake)
-    hosted = HostedHub("p", tunnel=True, authtoken="2" + "a" * 30, state=tmp_path)
+    hosted = HostedHub("p", "ngrok", authtoken="2" + "a" * 30, state=tmp_path)
     assert hosted.start().startswith("https://fake.ngrok-free.app/?key=")
     hosted.stop()
     assert calls == [("forward", False), ("disconnect", False)]
@@ -171,7 +171,7 @@ async def test_tunnel_is_opened_and_closed_outside_the_event_loop(monkeypatch, t
 async def test_stopping_doesnt_wait_out_a_long_poll(tmp_path):
     import time
 
-    hosted = HostedHub("p", tunnel=False, state=tmp_path)
+    hosted = HostedHub("p", "local", state=tmp_path)
     url, key = parse_link(await anyio.to_thread.run_sync(hosted.start))
     c = HubClient(url, key, "s", "c", Workspace(str(tmp_path)), state=tmp_path / "c")
     await c.hello()
