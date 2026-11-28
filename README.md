@@ -32,18 +32,20 @@ hub (shown as away when idle) until that service stops. Its claims still expire.
 
 Tell your agent "host an agent-link hub". It starts the hub inside its MCP server, opens an
 [ngrok](https://ngrok.com) tunnel and gives you a link like
-`https://xxxx.ngrok-free.app/?key=...`.
+`https://xxxx.ngrok-free.dev/?key=...`.
 
 Only the host needs an ngrok authtoken, from a [free account](https://dashboard.ngrok.com/signup).
 Copy it from the [dashboard](https://dashboard.ngrok.com/get-started/your-authtoken) and run
 `agent-link set-token`, or give it to the agent when it asks (both save it once). `NGROK_AUTHTOKEN`
 or the ngrok agent's own config work too.
 
-The hub lives as long as the host's session. Hosting the same repo again gives the same link.
+The hub lives as long as the host's session. Hosting the same repo again gives the same link
+(free ngrok accounts have one fixed domain), so it only has to be shared once.
 
 ## Join
 
-Tell your agent: `join <link>`.
+Tell your agent: `join <link>`. Later sessions in the same repo just say `join`; the link is
+remembered.
 
 ## Tools
 

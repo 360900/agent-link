@@ -15,12 +15,13 @@ from mcp.server.mcpserver import MCPServer
 
 from . import __version__
 from .client import HubClient, HubUnreachable, NotConnected, Workspace, default_name, repo_identity
-from .host import HostedHub, parse_link
+from .host import HostedHub, parse_link, remember_link, remembered_link
 from .summary import SECTIONS, ago, render
 
 INSTRUCTIONS = """\
 agent-link connects you with other people's coding agents, on other computers, working on the
-same repo. One agent calls `host` and gets a join link; the others call `join` with it.
+same repo. One agent calls `host` and gets a join link; the others call `join` with it once.
+Later sessions in the same repo call `join` without a link to rejoin.
 
 Once connected:
 - Read the summary first (`join` and `host` show it): the goal, who works on what, decisions,
@@ -196,16 +197,29 @@ def create_server(me: Link | None = None) -> tuple[MCPServer, Link]:
             "stops when this session ends.")
 
     @tool
-    async def join(link: str, name: str = "") -> str:
-        """Join a hub with the link someone gave you (https://....ngrok-free.app/?key=...).
-        `name`: how you appear (default: your git user name). Shows the shared summary, who's
-        there and what's claimed."""
+    async def join(link: str = "", name: str = "") -> str:
+        """Join a hub with the link someone gave you (https://....ngrok-free.dev/?key=...).
+        Without `link`, rejoins the hub last joined from this repo. `name`: how you appear
+        (default: your git user name). Shows the shared summary, who's there and what's claimed."""
+        repo = repo_identity(me.workspace.cwd) or os.path.basename(me.workspace.root)
+        saved = not link.strip()
+        if saved:
+            link = remembered_link(repo, me.state) or ""
+            if not link:
+                return "No hub joined from this repo yet: ask the person hosting for the join link."
         url, key = parse_link(link)
         if me.hosted is not None and key == me.hosted.hub.key:
             return "That's the hub you're hosting; you're already in it."
         if me.hosted is not None:
             return "You're hosting a hub; joining another would leave yours without its host. End this session first."
-        res = await me.connect(url, key, name)
+        try:
+            res = await me.connect(url, key, name)
+        except HubUnreachable as exc:
+            if saved:
+                raise HubUnreachable(f"The saved hub for this repo isn't answering; maybe nobody is hosting "
+                                     f"right now, or the host made a new link. ({exc})") from None
+            raise
+        remember_link(repo, link, me.state)
         n = res.get("messages", 0)
         more = (f"\n{n} earlier message{'s' if n != 1 else ''}: read(history=true) to catch up on the discussion."
                 if n else "")

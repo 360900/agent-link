@@ -225,3 +225,17 @@ async def test_stdio_session_leaves_when_killed_by_a_signal(tmp_path, signame):
                 while "erin (left" not in (out := await alice("who")):
                     await anyio.sleep(0.1)
             assert "claims src" not in out
+
+
+async def test_join_without_a_link_rejoins_the_last_hub_of_this_repo(tmp_path):
+    async with Agent(tmp_path, "bob") as bob:
+        assert "ask the person hosting" in await bob("join")
+    async with Agent(tmp_path, "alice") as alice:
+        link = re.search(r"http://\S+", await alice("host", name="alice")).group(0)
+        async with Agent(tmp_path, "bob") as bob:
+            await bob("join", link=link, name="bob")
+        async with Agent(tmp_path, "bob") as bob:  # a later session in the same repo
+            out = await bob("join", name="bob")
+            assert "Joined github.com/friends/project as bob" in out
+    async with Agent(tmp_path, "bob") as bob:  # nobody hosting now
+        assert "saved hub for this repo isn't answering" in await bob("join")
