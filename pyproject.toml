@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agent-link"
+dynamic = ["version"]
+description = "MCP server that lets coding agents on different computers work on one repo together"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+keywords = ["mcp", "agents", "collaboration", "ngrok"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development",
+]
+dependencies = [
+    "mcp>=2.3,<3",
+    "httpx2>=2.10",
+    "anyio>=4.9",
+    "starlette>=0.48",
+    "uvicorn>=0.31",
+    "ngrok>=1.4",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+agent-link = "agent_link.cli:main"
+
+[tool.hatch.version]
+path = "src/agent_link/__init__.py"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
