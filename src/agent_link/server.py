@@ -259,9 +259,14 @@ def create_server(me: Link | None = None) -> tuple[MCPServer, Link]:
         """Post a message to the others. `kind`: plan (an approach you propose or will take),
         question, result (what you found or finished, concrete enough to compare), or chat.
         `thread`: the topic (e.g. "auth refactor"; default "general"). `reply_to`: a message
-        number to answer; the reply goes in its thread."""
+        number to answer; the reply goes in its thread. Nobody is notified: the others see it
+        the next time they call an agent-link tool, so `wait` if you expect an answer."""
         res = await me.need().call("post", text=text, kind=kind, thread=thread, reply_to=reply_to or None)
-        return f"Posted #{res['id']} in [{res['thread']}]."
+        out = f"Posted #{res['id']} in [{res['thread']}]."
+        if kind.strip().lower() in ("question", "plan"):
+            out += (" The others see it when they next call an agent-link tool, not right away: "
+                    "call wait for the answer.")
+        return out
 
     @tool
     async def read(thread: str = "", history: bool = False, limit: int = 50) -> str:

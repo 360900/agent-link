@@ -90,11 +90,14 @@ async def test_two_agents_work_together(tmp_path, monkeypatch):
         assert "[parser] alice (plan" in out and "split lexing" in out
         assert unread(out) == 0
         out = await bob("say", text="Agreed; I'll benchmark both", reply_to=1)
-        assert "Posted #2 in [parser]" in out
+        assert "Posted #2 in [parser]" in out and "call wait" not in out
         assert unread(await alice("who")) == 1
         out = await alice("read")
         assert "#2 [parser] bob (chat" in out and "re #1" in out and unread(out) == 0
         assert "Nothing new" in await alice("read")
+        out = await bob("say", text="Which benchmark set?", kind="question", thread="parser")
+        assert "Posted #3 in [parser]" in out and "call wait" in out
+        assert "Which benchmark set?" in await alice("read")
         assert "split lexing" in await bob("read", history=True)
         assert "Nothing new after 0 s" in await bob("wait", timeout=0)
 
