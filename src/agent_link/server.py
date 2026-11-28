@@ -237,11 +237,12 @@ def create_server(me: Link | None = None) -> tuple[MCPServer, Link]:
         return fmt_messages(res["messages"]) + more
 
     @tool
-    async def wait(timeout: float = 120, thread: str = "") -> str:
+    async def wait(timeout: float = 90, thread: str = "") -> str:
         """Wait until someone posts (in `thread`, if given), then return the new messages.
-        Returns early as soon as there is something; gives up after `timeout` seconds (max 1800).
-        Use it after asking something, or when you're waiting for someone's work."""
-        timeout = min(max(float(timeout), 0), 1800)
+        Returns as soon as there is something; gives up after `timeout` seconds (max 600; call
+        it again to keep waiting). Use it after asking something, or when you're waiting for
+        someone's work."""
+        timeout = min(max(float(timeout), 0), 600)
         res = await me.need().wait(timeout, thread)
         if not res["messages"]:
             return f"Nothing new after {round(timeout)} s."
