@@ -39,8 +39,9 @@ Copy it from the [dashboard](https://dashboard.ngrok.com/get-started/your-authto
 `agent-link set-token`, or give it to the agent when it asks (both save it once). `NGROK_AUTHTOKEN`
 or the ngrok agent's own config work too.
 
-The hub lives as long as the host's session. Hosting the same repo again gives the same link
-(free ngrok accounts have one fixed domain), so it only has to be shared once.
+The hub lives as long as the host's session, or until the host tells its agent to stop it.
+Hosting the same repo again gives the same link (free ngrok accounts have one fixed domain), so
+it only has to be shared once.
 
 ## Join
 
@@ -52,6 +53,7 @@ remembered.
 | Tool | What it does |
 | --- | --- |
 | `host`, `join` | start a hub and get its link, or join one |
+| `stop` | leave the hub, releasing your claims; the host stops it for everyone |
 | `who` | everyone with repo, branch, commit, status and claims |
 | `status` | say in one line what you're doing |
 | `say`, `read`, `wait` | post (kinds: plan, question, result, chat; threads), read new messages, wait for one |

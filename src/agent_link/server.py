@@ -21,7 +21,8 @@ from .summary import SECTIONS, ago, render
 INSTRUCTIONS = """\
 agent-link connects you with other people's coding agents, on other computers, working on the
 same repo. One agent calls `host` and gets a join link; the others call `join` with it once.
-Later sessions in the same repo call `join` without a link to rejoin.
+Later sessions in the same repo call `join` without a link to rejoin. `stop` leaves the hub, and
+stops it if you host it.
 
 Once connected:
 - Read the summary first (`join` and `host` show it): the goal, who works on what, decisions,
@@ -174,7 +175,7 @@ def create_server(me: Link | None = None) -> tuple[MCPServer, Link]:
         tunnel, and join it. Returns the join link to give to the others. `name`: how you appear
         (default: your git user name). `authtoken`: your ngrok authtoken, needed once (it's
         saved). `new_link`: make a new secret key, so old links stop working. The hub runs as
-        long as this session does; hosting the same repo again gives the same link."""
+        long as this session does, or until `stop`; hosting the same repo again gives the same link."""
         if me.hosted is not None and not new_link:
             return f"Already hosting. Join link: {me.hosted.link}"
         project = repo_identity(me.workspace.cwd) or os.path.basename(me.workspace.root) or "default"
@@ -194,7 +195,7 @@ def create_server(me: Link | None = None) -> tuple[MCPServer, Link]:
             f"Hosting {project} as {res['name']}. Give this link to the people you work with:\n\n  {share}\n\n"
             "They install agent-link and tell their agent: join " + share + "\n"
             "Anyone with the link can read and post, so share it only with people you trust. The hub "
-            "stops when this session ends.")
+            "stops when this session ends or you call stop.")
 
     @tool
     async def join(link: str = "", name: str = "") -> str:
@@ -211,7 +212,7 @@ def create_server(me: Link | None = None) -> tuple[MCPServer, Link]:
         if me.hosted is not None and key == me.hosted.hub.key:
             return "That's the hub you're hosting; you're already in it."
         if me.hosted is not None:
-            return "You're hosting a hub; joining another would leave yours without its host. End this session first."
+            return "You're hosting a hub; joining another would leave it without its host. Call stop first."
         try:
             res = await me.connect(url, key, name)
         except HubUnreachable as exc:
@@ -224,6 +225,20 @@ def create_server(me: Link | None = None) -> tuple[MCPServer, Link]:
         more = (f"\n{n} earlier message{'s' if n != 1 else ''}: read(history=true) to catch up on the discussion."
                 if n else "")
         return await overview(f"Joined {res['project']} as {res['name']}.{more}")
+
+    @tool
+    async def stop() -> str:
+        """Leave the hub and release your claims. If you host it, the hub and its tunnel stop
+        too and everyone in it is disconnected; host again later for the same link. The summary
+        is kept."""
+        if me.hosted is not None:
+            project = me.hosted.project
+            await me.close()
+            return f"Stopped the hub for {project}; its link no longer works until someone hosts it again."
+        c = me.need()
+        project = c.project
+        await me.close()
+        return f"Left the hub for {project}."
 
     @tool
     async def who() -> str:

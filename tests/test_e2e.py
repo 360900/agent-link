@@ -227,6 +227,29 @@ async def test_stdio_session_leaves_when_killed_by_a_signal(tmp_path, signame):
             assert "claims src" not in out
 
 
+async def test_stop_leaves_or_stops_the_hub(tmp_path):
+    async with Agent(tmp_path, "alice") as alice, Agent(tmp_path, "bob") as bob:
+        assert "Not connected" in await alice("stop")
+        out = await alice("host", name="alice")
+        link = re.search(r"http://\S+", out).group(0)
+        assert "or you call stop" in out
+        await bob("join", link=link, name="bob")
+        await bob("claim", items=["src"])
+        out = await bob("stop")
+        assert "Left the hub for github.com/friends/project" in out and "not connected" in out
+        out = await alice("who")
+        assert "bob (left" in out and "claims src" not in out
+
+        await bob("join", link=link, name="bob")
+        out = await alice("stop")
+        assert "Stopped the hub for github.com/friends/project" in out and "not connected" in out
+        assert alice.link.hosted is None
+        assert "can't reach the hub" in await bob("who")
+        assert "Not connected" in await alice("who")
+        again = await alice("host", name="alice")  # hosting again works and keeps the link
+        assert key_of(again) == key_of(link)
+
+
 async def test_join_without_a_link_rejoins_the_last_hub_of_this_repo(tmp_path):
     async with Agent(tmp_path, "bob") as bob:
         assert "ask the person hosting" in await bob("join")
