@@ -22,6 +22,7 @@ import contextlib
 import json
 import os
 import secrets
+import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -176,21 +177,30 @@ class Summary:
 def _locked(path: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_name(path.name + ".lock"), "a+b") as f:
-        try:
+        if sys.platform != "win32":
             import fcntl
 
-            fcntl.flock(f, fcntl.LOCK_EX)
-        except ImportError:  # Windows
-            import msvcrt
+            fcntl.flock(f, fcntl.LOCK_EX)  # released when the file closes
+            yield
+            return
+        import msvcrt
 
+        f.seek(0)
+        locked = False
+        for _ in range(200):  # LK_LOCK gives up after 10 s; poll for about as long
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                locked = True
+                break
+            except OSError:
+                time.sleep(0.05)
+        if not locked:
+            raise TimeoutError(f"{path} stayed locked by another agent-link process")
+        try:
+            yield
+        finally:
             f.seek(0)
-            for _ in range(100):
-                try:
-                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    time.sleep(0.05)
-        yield
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 class SummaryStore:

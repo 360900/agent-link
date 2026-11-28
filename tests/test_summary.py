@@ -99,3 +99,11 @@ def test_store_keeps_a_broken_file(tmp_path):
     path.write_text("{broken")
     assert SummaryStore(path).load() == {}
     assert list(tmp_path.glob("s.broken-*"))
+
+
+def test_file_names_are_safe_everywhere():
+    from agent_link.paths import slug
+
+    assert slug("github.com/friends/project") == "github.com_friends_project"
+    assert slug("con") == "con_" and slug("LPT1.x") == "LPT1.x_" and slug("console") == "console"
+    assert slug("../..") == "default" and slug("héllo wörld") == "h_llo_w_rld"

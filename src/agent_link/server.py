@@ -140,7 +140,7 @@ def create_server(me: Link | None = None) -> tuple[MCPServer, Link]:
                 return str(exc) + footer(None)
             except HubUnreachable as exc:
                 return f"{exc}\n\n[Unread: unknown, the hub can't be reached]"
-            except (RuntimeError, ValueError, KeyError) as exc:
+            except (RuntimeError, ValueError, KeyError, OSError) as exc:
                 text = f"Didn't work: {exc.args[0] if exc.args else exc}"
             return text + footer(me.client)
 

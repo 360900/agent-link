@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import socket
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -27,10 +28,15 @@ class HubUnreachable(Exception):
 
 
 # git --------------------------------------------------------------------------------------
+# No console window flashing up for every git call when the MCP client runs us without one.
+_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
 def git(cwd: str, *args: str) -> str:
     try:
         return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=5,
-                              stdin=subprocess.DEVNULL).stdout.strip()
+                              encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                              creationflags=_NO_WINDOW).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
 
@@ -76,7 +82,10 @@ class Workspace:
             return item
         root = self.root
         path = os.path.realpath(os.path.join(os.path.realpath(self.cwd), os.path.expanduser(item)))
-        rel = os.path.relpath(path, root)
+        try:
+            rel = os.path.relpath(path, root)
+        except ValueError:  # Windows: another drive
+            rel = ".."
         if rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel):
             raise ValueError(f"{item} is outside the repo ({root})")
         return Path(rel).as_posix()

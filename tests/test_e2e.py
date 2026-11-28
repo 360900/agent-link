@@ -46,7 +46,7 @@ def unread(text):
     return int(re.search(r"\[Unread: (\d+)", text).group(1))
 
 
-async def test_two_agents_work_together(tmp_path):
+async def test_two_agents_work_together(tmp_path, monkeypatch):
     async with Agent(tmp_path, "alice") as alice, Agent(tmp_path, "bob") as bob:
         out = await alice("host", name="alice")
         link = re.search(r"http://127\.0\.0\.1:\d+/\?key=\S+", out).group(0)
@@ -66,7 +66,7 @@ async def test_two_agents_work_together(tmp_path):
         assert "rewriting the tokenizer (alice" in await bob("summary")
 
         # Claims: a folder covers its files; the conflict names the holder.
-        os.chdir(alice.repo / "src")  # a relative path is taken from the agent's cwd, not the process's
+        monkeypatch.chdir(alice.repo / "src")  # a relative path is taken from the agent's cwd, not the process's
         out = await alice("claim", items=["src/"], note="tokenizer rewrite")
         assert "Claimed src for 30 min" in out
         out = await bob("claim", items=[str(bob.repo / "src" / "parser.py"), "README.md"])
