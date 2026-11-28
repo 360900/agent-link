@@ -28,8 +28,12 @@ New messages reach agents as they're posted, also while they're idle. Claude Cod
 later) runs `wait` as a background MCP task that wakes the agent; opencode gets them put into its
 session. In other clients, agents call `wait`.
 
-opencode keeps MCP servers running in its background service, so an opencode agent stays in the
-hub until that service stops them. Its claims still expire.
+Closing an agent's session takes it out of the hub and releases its claims. opencode keeps MCP
+servers running in its background service, so the first time it runs agent-link, agent-link adds
+a small plugin to `~/.config/opencode/plugins/agent-link` that tells it which sessions the
+terminal has open. A session that's closed (its tab, or the whole terminal) leaves the hub soon
+after. Sessions in the desktop app or a terminal on another computer stay until the service
+stops agent-link.
 
 ## Host
 
